@@ -20,7 +20,7 @@
 
                 {# Status badges #}
                 <div class="xray-status-group">
-                    <span id="badge_xray" class="label label-default">xray-core: ...</span>
+                    <span id="badge_xray" class="label label-default">proxy: ...</span>
                     <span id="badge_tun"  class="label label-default">hev-socks5-tunnel: ...</span>
                 </div>
 
@@ -51,10 +51,18 @@
         </section>
     </div>
 
-    <div id="singleTunnel" style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:4px 8px 12px">
-        <strong>{{ xlang._("Tunnel") }}</strong><span id="tunnelName"></span>
-        <button type="button" disabled class="btn btn-sm btn-default xray-assign"><i class="fa fa-sitemap"></i> {{ xlang._("Interface") }}</button>
-        <button type="button" disabled class="btn btn-sm btn-default xray-gateway"><i class="fa fa-plus"></i> {{ xlang._("Gateway") }}</button>
-        <button type="button" disabled class="btn btn-sm btn-default xray-rule"><i class="fa fa-filter"></i> {{ xlang._('Firewall rule') }}</button>
+    <table id="tunnelGrid" class="table table-condensed table-hover table-striped">
+        <thead><tr>
+            <th>{{ xlang._('Tunnel') }}</th>
+            <th>{{ xlang._('Interface') }}</th>
+            <th>{{ xlang._('SOCKS') }}</th>
+            <th>{{ xlang._('Endpoints') }}</th>
+            <th>{{ xlang._('Status') }}</th>
+            <th></th>
+        </tr></thead>
+        <tbody id="tunnelRows"></tbody>
+    </table>
+    <div class="btn-toolbar" style="padding:0 8px 12px">
+        <button type="button" id="btnAddTunnel" class="btn btn-sm btn-primary"><i class="fa fa-plus"></i> {{ xlang._('Add tunnel') }}</button>
     </div>
 </div>

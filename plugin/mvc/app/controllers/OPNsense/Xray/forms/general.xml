@@ -5,9 +5,9 @@
   </field>
   <field>
     <id>general.enabled</id>
-    <label>Enable Xray</label>
+    <label>Enable tunnels</label>
     <type>checkbox</type>
-    <help>Enable the Xray and HevSocks5Tunnel service</help>
+    <help>Master switch. While this is off, every tunnel stays down.</help>
   </field>
 
   </form>

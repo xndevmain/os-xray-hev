@@ -17,6 +17,24 @@ try {
     if (!$c) {
         throw new RuntimeException('Instance not found');
     }
+    if (($c['transport'] ?? 'xray') === 'hysteria2') {
+        if (!proc_is_running(xray_pid_path($uuid))) throw new RuntimeException('Tunnel is stopped');
+        $target = $c['probe_url'];
+        if (!filter_var($target, FILTER_VALIDATE_URL) || parse_url($target, PHP_URL_SCHEME) !== 'https') {
+            throw new RuntimeException('Health check URL must use HTTPS');
+        }
+        $listen = ($c['socks5_listen'] ?? '127.0.0.1') === '0.0.0.0' ? '127.0.0.1' : $c['socks5_listen'];
+        $output = [];
+        exec('/usr/local/bin/curl --silent --output /dev/null --noproxy ' . escapeshellarg('')
+            . ' --proxy ' . escapeshellarg('socks5h://' . $listen . ':' . $c['socks5_port'])
+            . ' --proto =https --connect-timeout 5 --max-time 12 --write-out ' . escapeshellarg('%{http_code} %{time_total}')
+            . ' ' . escapeshellarg($target) . ' 2>/dev/null', $output, $rc);
+        $parts = explode(' ', implode('', $output));
+        $code = (int)($parts[0] ?? 0);
+        $ok = $rc === 0 && $code >= 200 && $code < 400;
+        $result = ['result' => $ok ? 'ok' : 'failed', 'message' => ($ok ? 'Reachable' : 'Failed') . ' via ' . $c['hy2_server'] . ' · HTTP ' . $code,
+            'proxies' => [['tag' => 'hy2-out', 'result' => $ok ? 'ok' : 'failed', 'http_code' => $code, 'latency_ms' => (int)round((float)($parts[1] ?? 0) * 1000)]]];
+    } else {
     $proxies = xray_outbounds($c['outbound_config']);
     $inbounds = [];
     $rules = [];
@@ -90,6 +108,7 @@ try {
     $alive = count(array_filter($checks, static fn($check) => $check['result'] === 'ok'));
     $result = ['result' => $alive > 0 ? 'ok' : 'failed', 'proxies' => $checks,
         'message' => $alive . '/' . count($checks) . ' proxies healthy', 'checked_at' => gmdate('c')];
+    }
 } catch (Throwable $e) {
     $result = ['result' => 'failed', 'message' => $e->getMessage()];
 } finally {

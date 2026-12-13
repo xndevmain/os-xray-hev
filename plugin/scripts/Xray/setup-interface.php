@@ -16,9 +16,12 @@ function ipv4_range(string $cidr): ?array
 $config = OPNsense\Core\Config::getInstance();
 $config->lock();
 try {
-    $instances = $config->object()->OPNsense->xray->instances->instance;
-    if (count($instances) !== 1) throw new RuntimeException('Exactly one tunnel is required');
-    $instance = $instances[0];
+    $wanted = $argv[1] ?? '';
+    $instance = null;
+    foreach ($config->object()->OPNsense->xray->instances->instance as $candidate) {
+        if ($wanted === '' || (string)$candidate['uuid'] === $wanted) { $instance = $candidate; break; }
+    }
+    if ($instance === null) throw new RuntimeException('Tunnel not found');
     $device = (string)$instance->tun_interface;
     if (!preg_match('/^[a-zA-Z][a-zA-Z0-9_]{0,14}$/D', $device)) throw new RuntimeException('Invalid TUN name');
     exec('/sbin/ifconfig ' . escapeshellarg($device) . ' 2>/dev/null', $details, $rc);
@@ -76,8 +79,9 @@ try {
         if ($model->get_if_todo()) throw new RuntimeException('Apply pending interface assignments first');
         $node = $model->interface->Add();
         $node->if = $device;
-        $node->descr = 'XRAY';
+        $node->descr = (string)$instance->name ?: 'XRAY';
         $node->lock = '1';
+        $node->disablevlanhwfilter = '0';
         foreach ($model->performValidation() as $error) throw new RuntimeException((string)$error);
         $model->serializeToConfig();
         foreach ($config->object()->interfaces->children() as $key => $item) {

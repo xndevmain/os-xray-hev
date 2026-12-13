@@ -9,6 +9,7 @@ putenv('XRAY_LOCATION_ASSET=' . (is_dir('/usr/local/share/xray/current') ? '/usr
 define('XRAY_BIN',          '/usr/local/bin/xray-core');
 define('XRAY_CONF_DIR',     '/usr/local/etc/xray-core');
 define('HEV_BIN',           '/usr/local/bin/hev-socks5-tunnel');
+define('SINGBOX_BIN',       '/usr/local/bin/sing-box');
 define('HEV_CONF_DIR',      '/usr/local/etc/hev-socks5-tunnel');
 // BUG-7 FIX: stderr демонов в лог-файл вместо /dev/null
 define('XRAY_DAEMON_LOG',   '/var/log/xray-core.log'); // общий лог (fallback)
@@ -65,7 +66,7 @@ function xray_parse_instance($inst, bool $globalEnabled): array
     $loglevel = $levelMap[$rawLevel] ?? ($rawLevel ?: 'warning');
 
     return [
-        'enabled'         => $globalEnabled,
+        'enabled'         => $globalEnabled && (string)($inst->enabled ?? '1') === '1',
         'direct_domains' => (string)($inst->direct_domains ?? ''),
         'firewall_geosite' => (string)($inst->firewall_geosite ?? ''),
         'firewall_geoip' => (string)($inst->firewall_geoip ?? ''),
@@ -76,6 +77,11 @@ function xray_parse_instance($inst, bool $globalEnabled): array
         'probe_url' => (string)($inst->probe_url ?? '') ?: 'https://www.gstatic.com/generate_204',
         'probe_interval' => (int)(string)($inst->probe_interval ?? 30) ?: 30,
         'name'            => (string)($inst->name             ?? 'default'),
+        'transport'       => (string)($inst->transport        ?? 'xray') ?: 'xray',
+        'hy2_server'      => (string)($inst->hy2_server       ?? ''),
+        'hy2_port'        => (int)(string)($inst->hy2_port    ?? 443) ?: 443,
+        'hy2_password'    => (string)($inst->hy2_password     ?? ''),
+        'hy2_obfs'        => (string)($inst->hy2_obfs         ?? ''),
         'outbound_config' => (string)($inst->outbound_config  ?? ''),
         'socks5_listen'   => (string)($inst->socks5_listen    ?? '127.0.0.1') ?: '127.0.0.1',
         'socks5_port'     => (int)(string)($inst->socks5_port ?? 10808) ?: 10808,
@@ -482,13 +488,34 @@ function do_start(array $c): bool
                 throw new RuntimeException('Enabled instances must use distinct TUN interfaces and SOCKS endpoints');
             }
         }
-        xray_write_config($c);
+        if (($c['transport'] ?? 'xray') === 'hysteria2') {
+            if (!is_executable(SINGBOX_BIN)) throw new RuntimeException('sing-box binary is missing at ' . SINGBOX_BIN);
+            if ($c['hy2_server'] === '' || $c['hy2_password'] === '') throw new RuntimeException('Hysteria2 server and password are required');
+            $outbound = [
+                'type' => 'hysteria2', 'tag' => 'hy2-out',
+                'server' => $c['hy2_server'], 'server_port' => $c['hy2_port'],
+                'password' => $c['hy2_password'],
+                'tls' => ['enabled' => true, 'insecure' => true, 'server_name' => 'www.microsoft.com'],
+            ];
+            if ($c['hy2_obfs'] !== '') $outbound['obfs'] = ['type' => 'salamander', 'password' => $c['hy2_obfs']];
+            $sb = [
+                'log' => ['level' => 'warn'],
+                'inbounds' => [['type' => 'socks', 'tag' => 'socks-in', 'listen' => $c['socks5_listen'], 'listen_port' => $c['socks5_port']]],
+                'outbounds' => [$outbound],
+            ];
+            $sbPath = xray_conf_path($inst_uuid);
+            file_put_contents($sbPath, json_encode($sb, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+            chmod($sbPath, 0600);
+            $c['xray_bin_override'] = SINGBOX_BIN;
+        }
+
+        if (!isset($c['xray_bin_override'])) xray_write_config($c);
         hev_write_config($c);
 
         lo0_alias_ensure($c['socks5_listen']);
 
-        // BUG-3 FIX: валидация конфига до запуска
-        if (!xray_validate_config(xray_conf_path($inst_uuid))) {
+        // Валидация xray-конфига до запуска. Для sing-box конфиг другой — проверяет сам sing-box при старте.
+        if (!isset($c['xray_bin_override']) && !xray_validate_config(xray_conf_path($inst_uuid))) {
             return false;
         }
 
@@ -496,7 +523,7 @@ function do_start(array $c): bool
         $instLog = xray_instance_log($inst_uuid);
         if (!proc_is_running(xray_pid_path($inst_uuid))) {
             $startedXray = true;
-            proc_start(XRAY_BIN, 'run -c ' . escapeshellarg(xray_conf_path($inst_uuid)), xray_pid_path($inst_uuid), $instLog);
+            proc_start($c['xray_bin_override'] ?? XRAY_BIN, 'run -c ' . escapeshellarg(xray_conf_path($inst_uuid)), xray_pid_path($inst_uuid), $instLog);
             usleep(800000);
         }
         if (!proc_is_running(hev_pid_path($inst_uuid))) {

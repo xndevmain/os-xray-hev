@@ -26,18 +26,23 @@ function refresh_subscription(string $id): array
             try {
                 $before=Store::read();
                 $next=Engine::reconcile($before,$id,$revision,$incoming);
-                $c=xray_get_config();
-                $oldPool=json_encode(Engine::active($before));$newPool=json_encode(Engine::active($next));
-                $changed=$oldPool!==$newPool;
+                $newPool=json_encode(Engine::active($next));
+                $changed=json_encode(Engine::active($before))!==$newPool;
                 $autoApply=false;
                 if($changed) {
                     $serviceLock=xray_acquire_service_lock();
-                    $candidate=$c;$candidate['outbound_config']=$newPool;
-                    ob_start();try { $valid=xray_preflight([$candidate]); } finally { ob_end_clean(); }
+                    $candidates=[];
+                    foreach(xray_get_all_instances() as $uuid=>$c) {
+                        if(!$c['enabled']) continue;
+                        $c['outbound_config']=$newPool;
+                        $candidates[$uuid]=$c;
+                    }
+                    ob_start();try { $valid=xray_preflight($candidates); } finally { ob_end_clean(); }
                     if(!$valid) throw new RuntimeException('Updated endpoints failed Xray validation; previous configuration retained');
-                    $runtime=is_file(xray_conf_path($c['inst_uuid']))?json_decode(file_get_contents(xray_conf_path($c['inst_uuid'])),true):null;
-                    $autoApply=$c['enabled'] && proc_is_running(xray_pid_path($c['inst_uuid']))
-                        && $runtime==xray_build_config($c);
+                    foreach($candidates as $uuid=>$c) {
+                        $runtime=is_file(xray_conf_path($uuid))?json_decode(file_get_contents(xray_conf_path($uuid)),true):null;
+                        if(proc_is_running(xray_pid_path($uuid)) && $runtime==xray_build_config(xray_get_config($uuid))) $autoApply=true;
+                    }
                 }
                 $next['sources'][$id]['last_attempt']=(string)time();
                 $next['sources'][$id]['last_success']=(string)time();

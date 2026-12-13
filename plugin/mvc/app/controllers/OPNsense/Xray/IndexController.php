@@ -27,6 +27,7 @@ class IndexController extends \OPNsense\Base\IndexController
             $this->view->routingForm = $this->getForm('routing');
             $this->view->watchdogForm = $this->getForm('watchdog');
             $this->view->instanceForm = $this->getForm('instance');
+            $this->view->tunnelRoutingForm = $this->getForm('tunnelRouting');
         } finally {
             textdomain($previous);
         }

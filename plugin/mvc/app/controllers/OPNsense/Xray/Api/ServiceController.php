@@ -275,10 +275,10 @@ class ServiceController extends ApiMutableServiceControllerBase
         $data = json_decode($output, true);
         return is_array($data) ? $data : ['result' => 'failed', 'message' => 'No valid response from proxy test'];
     }
-    public function setupInterfaceAction()
+    public function setupInterfaceAction($uuid = '')
     {
         if (!$this->request->isPost()) return ['result'=>'failed', 'message'=>'POST required'];
-        $data = json_decode((new Backend())->configdRun('xray setupinterface'), true);
+        $data = json_decode((new Backend())->configdpRun('xray setupinterface', [$uuid]), true);
         return is_array($data) ? $data : ['result'=>'failed', 'message'=>'No response from interface setup'];
     }
     public function testSiteAction()
@@ -328,18 +328,20 @@ class ServiceController extends ApiMutableServiceControllerBase
             // none are configured).
             $ports = $ports ? array_keys($ports) : [''];
             $root = $config->object();
-            $instances = $root->OPNsense->xray->instances->instance ?? null;
-            if ($instances === null || count($instances) !== 1) throw new \RuntimeException('Exactly one tunnel is required');
-            $device = (string)$instances[0]->tun_interface;
+            $device = '';
+            $wanted = (string)$this->request->getPost('tunnel', null, '');
+            foreach ($root->OPNsense->xray->instances->instance ?? [] as $candidate) {
+                if ($wanted === '' || (string)$candidate['uuid'] === $wanted) { $device = (string)$candidate->tun_interface; break; }
+            }
+            if ($device === '') throw new \RuntimeException('Tunnel not found');
             $assigned = '';
             foreach ($root->interfaces->children() as $key => $item) if ((string)$item->if === $device) $assigned = $key;
             if (!$assigned || !isset($root->interfaces->lan)) throw new \RuntimeException('Configure the tunnel and LAN interfaces first');
-            $gateway = 'XRAY_' . strtoupper($assigned) . '_GW';
-            $found = false;
+            $gateway = '';
             foreach ($root->OPNsense->Gateways->gateway_item ?? [] as $item) {
-                if ((string)$item->name === $gateway && (string)$item->interface === $assigned && (string)$item->disabled !== '1') $found = true;
+                if ((string)$item->interface === $assigned && (string)$item->disabled !== '1' && (string)$item->ipprotocol !== 'inet6') $gateway = (string)$item->name;
             }
-            if (!$found) throw new \RuntimeException('Create the tunnel gateway first');
+            if ($gateway === '') throw new \RuntimeException('Create the tunnel gateway first');
             $model = new \OPNsense\Firewall\Filter();
             $missing = [];
             foreach ($ports as $port) {
@@ -394,25 +396,26 @@ class ServiceController extends ApiMutableServiceControllerBase
         } finally { $config->unlock(); }
     }
 
-    public function setupRuleAction()
+    public function setupRuleAction($uuid = '')
     {
         if (!$this->request->isPost()) return ['result'=>'failed', 'message'=>'POST required'];
         $config = \OPNsense\Core\Config::getInstance();
         $config->lock();
         try {
             $root = $config->object();
-            $instances = $root->OPNsense->xray->instances->instance ?? null;
-            if ($instances === null || count($instances) !== 1) throw new \RuntimeException('Exactly one tunnel is required');
-            $device = (string)$instances[0]->tun_interface;
+            $device = '';
+            foreach ($root->OPNsense->xray->instances->instance ?? [] as $candidate) {
+                if ($uuid === '' || (string)$candidate['uuid'] === $uuid) { $device = (string)$candidate->tun_interface; break; }
+            }
+            if ($device === '') throw new \RuntimeException('Tunnel not found');
             $assigned = '';
             foreach ($root->interfaces->children() as $key=>$item) if ((string)$item->if === $device) $assigned = $key;
             if (!$assigned || !isset($root->interfaces->lan)) throw new \RuntimeException('Configure the tunnel and LAN interfaces first');
-            $gateway = 'XRAY_' . strtoupper($assigned) . '_GW';
-            $found = false;
+            $gateway = '';
             foreach ($root->OPNsense->Gateways->gateway_item ?? [] as $item) {
-                if ((string)$item->name === $gateway && (string)$item->interface === $assigned && (string)$item->disabled !== '1') $found = true;
+                if ((string)$item->interface === $assigned && (string)$item->disabled !== '1' && (string)$item->ipprotocol !== 'inet6') $gateway = (string)$item->name;
             }
-            if (!$found) throw new \RuntimeException('Create the tunnel gateway first');
+            if ($gateway === '') throw new \RuntimeException('Create the tunnel gateway first');
             $model = new \OPNsense\Firewall\Filter();
             foreach ($model->rules->rule->iterateItems() as $item) {
                 if ((string)$item->interface === 'lan' && (string)$item->destination_net === 'XRAY_HOSTS' && (string)$item->gateway === $gateway) {

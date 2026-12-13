@@ -63,9 +63,11 @@ final class CatalogStore
         foreach($model->performValidation() as $error) throw new \RuntimeException((string)$error);
         $instances=new Instance();
         if($project) {
-            $count=0;
-            foreach($instances->instance->iterateItems() as $node) { $count++; $node->outbound_config=json_encode($pool,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE); }
-            if($count!==1) throw new \RuntimeException('Exactly one tunnel is required');
+            $all=json_encode($pool,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+            foreach($instances->instance->iterateItems() as $node) {
+                if ((string)$node->transport === 'hysteria2') continue;
+                $node->outbound_config=(string)$node->enabled==='1'?$all:'[]';
+            }
             foreach($instances->performValidation() as $error) throw new \RuntimeException((string)$error);
         }
         $model->serializeToConfig();
@@ -75,9 +77,8 @@ final class CatalogStore
     public static function migrate(bool $write): array
     {
         if(self::ready()) return ['result'=>'ok','message'=>'Already migrated'];
-        $raw='';$count=0;
-        foreach((new Instance())->instance->iterateItems() as $node) { $raw=(string)$node->outbound_config; $count++; }
-        if($count!==1) throw new \RuntimeException('Exactly one tunnel is required');
+        $raw='';
+        foreach((new Instance())->instance->iterateItems() as $node) { $raw=(string)$node->outbound_config; break; }
         $legacy=trim($raw)===''?[]:json_decode($raw,true,512,JSON_THROW_ON_ERROR);
         if(isset($legacy['protocol'])) $legacy=[$legacy];
         $state=EndpointCatalog::migrate([],$legacy);

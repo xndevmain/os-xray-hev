@@ -28,7 +28,7 @@ class CatalogController extends \OPNsense\Base\ApiControllerBase
                     'active_index'=>$effective?($indices[$record['identity']]??null):null,
                     'server'=>$peer['address']??'','port'=>$peer['port']??'','protocol'=>$item['protocol'],'transport'=>$item['streamSettings']['network']??'tcp'];
             }
-            $uuid='';foreach((new \OPNsense\Xray\Instance())->instance->iterateItems() as $id=>$node) $uuid=$id;
+            $uuid='';foreach((new \OPNsense\Xray\Instance())->instance->iterateItems() as $id=>$node) { $uuid=$id; break; }
             return ['rows'=>$rows,'uuid'=>$uuid,'revision'=>Store::revision($state),'active_count'=>count($indices)];
         } catch(\Throwable $e) { return ['error'=>$e->getMessage()]; }
     }

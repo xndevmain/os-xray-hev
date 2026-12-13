@@ -11,7 +11,7 @@ class InstanceController extends ApiMutableModelControllerBase
 
     public function searchItemAction()
     {
-        $response = $this->searchBase('instance', ['enabled', 'name', 'outbound_config', 'tun_interface']);
+        $response = $this->searchBase('instance', ['enabled', 'name', 'outbound_config', 'tun_interface', 'socks5_listen', 'socks5_port', 'transport', 'hy2_server']);
         if (!empty($response['rows'])) {
             $assigned = [];
             $peers = [];
@@ -26,18 +26,31 @@ class InstanceController extends ApiMutableModelControllerBase
                     if ($host === 1 || $host === 2) $peers[$device] = long2ip(ip2long($ip) ^ 3);
                 }
             }
+            $gateways = [];
+            foreach (\OPNsense\Core\Config::getInstance()->object()->OPNsense->Gateways->gateway_item ?? [] as $item) {
+                if ((string)$item->disabled === '1' || (string)$item->ipprotocol === 'inet6') continue;
+                $gateways[(string)$item->interface] = (string)$item->name;
+            }
             foreach ($response['rows'] as &$row) {
                 $row['assignment'] = $assigned[$row['tun_interface']] ?? '';
                 $row['gateway_peer'] = $peers[$row['tun_interface']] ?? '';
+                $row['gateway_name'] = $gateways[$row['assignment']] ?? '';
                 $row['firewall_alias'] = 'XRAY_' . substr(str_replace('-', '', strtolower($row['uuid'])), 0, 12);
-                $ob    = json_decode($row['outbound_config'] ?? '', true);
-                $pool = is_array($ob) && array_is_list($ob);
-                $first = $pool ? ($ob[0] ?? []) : ($ob ?? []);
-                $vnext = $first['settings']['vnext'][0] ?? $first['settings']['servers'][0] ?? [];
-                $row['proxy_count'] = $pool ? count($ob) : 1;
-                $row['server_address'] = ($vnext['address'] ?? '') . ($pool ? ' (pool: ' . count($ob) . ')' : '');
-                $row['server_port']    = isset($vnext['port']) ? (string)$vnext['port'] : '';
-                unset($row['outbound_config']);
+                $row['transport'] = ($row['transport'] ?? '') !== '' ? $row['transport'] : 'xray';
+                if ($row['transport'] === 'hysteria2') {
+                    $row['proxy_count'] = ($row['hy2_server'] ?? '') !== '' ? 1 : 0;
+                    $row['server_address'] = (string)($row['hy2_server'] ?? '');
+                    $row['server_port'] = '';
+                } else {
+                    $ob    = json_decode($row['outbound_config'] ?? '', true);
+                    $pool = is_array($ob) && array_is_list($ob);
+                    $first = $pool ? ($ob[0] ?? []) : ($ob ?? []);
+                    $vnext = $first['settings']['vnext'][0] ?? $first['settings']['servers'][0] ?? [];
+                    $row['proxy_count'] = $pool ? count($ob) : ($ob ? 1 : 0);
+                    $row['server_address'] = ($vnext['address'] ?? '') . ($pool ? ' (pool: ' . count($ob) . ')' : '');
+                    $row['server_port']    = isset($vnext['port']) ? (string)$vnext['port'] : '';
+                }
+                unset($row['outbound_config'], $row['hy2_server']);
             }
             unset($row);
         }
@@ -146,7 +159,7 @@ class InstanceController extends ApiMutableModelControllerBase
 
     public function toggleItemAction($uuid, $enabled = null)
     {
-        return ['error' => 'Use Enable Xray in General settings.'];
+        return $this->toggleBase('instance', $uuid, $enabled);
     }
 
     public function getItemAction($uuid = null)
@@ -156,7 +169,34 @@ class InstanceController extends ApiMutableModelControllerBase
 
     public function addItemAction()
     {
-        return ['result' => 'failed', 'message' => 'Xray uses one tunnel. Add servers in Endpoints.'];
+        if (!$this->request->isPost()) return ['result' => 'failed', 'message' => 'POST required'];
+        $model = new \OPNsense\Xray\Instance();
+        $usedTun = [];
+        $usedPorts = [];
+        $count = 0;
+        foreach ($model->instance->iterateItems() as $node) {
+            $count++;
+            $usedTun[] = (string)$node->tun_interface;
+            $usedPorts[] = (int)(string)$node->socks5_port;
+        }
+        if ($count >= 8) return ['result' => 'failed', 'message' => 'Maximum 8 tunnels'];
+        $tun = '';
+        for ($n = 1; $n < 100 && $tun === ''; $n++) {
+            $candidate = 'proxyhev2socks' . $n;
+            if (!in_array($candidate, $usedTun, true)) $tun = $candidate;
+        }
+        $port = 0;
+        for ($n = 10809; $n < 10899 && $port === 0; $n++) {
+            if (!in_array($n, $usedPorts, true)) $port = $n;
+        }
+        if ($tun === '' || $port === 0) return ['result' => 'failed', 'message' => 'No free tunnel name or SOCKS port'];
+        $_POST['instance'] = [
+            'name' => 'tunnel' . ($count + 1),
+            'tun_interface' => $tun,
+            'socks5_port' => (string)$port,
+            'enabled' => '0',
+        ];
+        return $this->addBase('instance', 'instance');
     }
 
     public function setItemAction($uuid)
@@ -165,8 +205,52 @@ class InstanceController extends ApiMutableModelControllerBase
         return $this->setBase('instance', 'instance', $uuid);
     }
 
+    /** Hysteria2 has one server. Update only those fields so Apply cannot wipe them. */
+    public function setHy2Action($uuid)
+    {
+        if (!$this->request->isPost()) return ['result' => 'failed', 'message' => 'POST required'];
+        $server = trim((string)$this->request->getPost('hy2_server', null, ''));
+        $port = trim((string)$this->request->getPost('hy2_port', null, ''));
+        $password = (string)$this->request->getPost('hy2_password', null, '');
+        $obfs = (string)$this->request->getPost('hy2_obfs', null, '');
+        if ($server === '' || $password === '') return ['result' => 'failed', 'message' => 'Server and password are required'];
+        if ($port !== '' && !ctype_digit($port)) return ['result' => 'failed', 'message' => 'Port must be a number'];
+        $config = \OPNsense\Core\Config::getInstance();
+        $config->lock();
+        try {
+            $model = new \OPNsense\Xray\Instance();
+            foreach ($model->instance->iterateItems() as $key => $node) {
+                if ($key !== $uuid) continue;
+                if ((string)$node->transport !== 'hysteria2') return ['result' => 'failed', 'message' => 'Not a Hysteria2 tunnel'];
+                $node->hy2_server = $server;
+                $node->hy2_port = $port === '' ? '443' : $port;
+                $node->hy2_password = $password;
+                $node->hy2_obfs = $obfs;
+                foreach ($model->performValidation() as $error) return ['result' => 'failed', 'message' => (string)$error];
+                $model->serializeToConfig();
+                $config->save();
+                return ['result' => 'saved'];
+            }
+            return ['result' => 'failed', 'message' => 'Tunnel not found'];
+        } finally { $config->unlock(); }
+    }
+
     public function delItemAction($uuid)
     {
-        return ['result' => 'failed', 'message' => 'The single tunnel can be disabled, not deleted.'];
+        if (!$this->request->isPost()) return ['result' => 'failed', 'message' => 'POST required'];
+        $model = new \OPNsense\Xray\Instance();
+        $node = null;
+        foreach ($model->instance->iterateItems() as $key => $candidate) {
+            if ($key === $uuid) $node = $candidate;
+        }
+        if ($node === null) return ['result' => 'failed', 'message' => 'Tunnel not found'];
+        $device = (string)$node->tun_interface;
+        foreach (\OPNsense\Core\Config::getInstance()->object()->interfaces->children() as $interface) {
+            if ((string)$interface->if === $device) {
+                return ['result' => 'failed', 'message' => 'Remove the interface assignment for ' . $device . ' before deleting the tunnel'];
+            }
+        }
+        (new \OPNsense\Core\Backend())->configdRun('xray stop ' . $uuid);
+        return $this->delBase('instance', $uuid);
     }
 }

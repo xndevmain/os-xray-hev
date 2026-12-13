@@ -13,7 +13,7 @@ foreach($instances->instance->iterateItems() as $node) {
     $count++;
     if(trim((string)$node->outbound_config)==='' && ((string)($node->server_address??'')!=='')) throw new RuntimeException('Legacy connection fields require manual migration');
 }
-if($count>1) throw new RuntimeException('This release supports one tunnel; consolidate instances before installation');
+if($count>8) throw new RuntimeException('This release supports at most 8 tunnels');
 if(!$count) { $node=$instances->instance->Add();$node->name='default';$instances->serializeToConfig(); }
 if(!\OPNsense\Xray\CatalogStore::ready()) \OPNsense\Xray\CatalogStore::migrate(false);
 else \OPNsense\Xray\EndpointCatalog::active(\OPNsense\Xray\CatalogStore::read());

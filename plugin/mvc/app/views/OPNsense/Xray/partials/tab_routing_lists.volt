@@ -115,7 +115,7 @@ $(function(){
  });
  $('#routingLists').on('click','.routingListRule',async function(){
   var button=$(this).prop('disabled',true);
-  try{var result=await $.post('/api/xray/service/setupListRule/'+button.attr('data-id'),{},null,'json');if(result.result!=='saved')throw Error(result.message||'{{ xlang._('Request failed') }}');message.text('{{ xlang._('Firewall rule saved. Review its order and apply it in Firewall Rules.') }}');}
+  try{var result=await $.post('/api/xray/service/setupListRule/'+button.attr('data-id'),{tunnel:$('#routeTunnel').val()||''},null,'json');if(result.result!=='saved')throw Error(result.message||'{{ xlang._('Request failed') }}');message.text('{{ xlang._('Firewall rule saved. Review its order and apply it in Firewall Rules.') }}');}
   catch(e){message.text(e.message||'{{ xlang._('Request failed') }}');}finally{button.prop('disabled',false);}
  });
  $('#routingLists').on('click','.routingListDelete',async function(){

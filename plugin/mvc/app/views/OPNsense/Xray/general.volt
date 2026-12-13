@@ -15,6 +15,7 @@
 
     <div id="general" class="tab-pane fade in active">
         {{ partial('OPNsense/Xray/partials/tab_instances') }}
+        <div style="padding:4px 8px">{{ xlang._('Settings for') }} <strong id="tunnelEditName"></strong></div>
         <fieldset id="tunnelSettings" disabled>
             {{ partial("layout_partials/base_form", {'fields': generalForm, 'id': 'frm_general_settings'}) }}
             {{ partial("layout_partials/base_form", {'fields': instanceForm, 'id': 'frm_tunnel_settings'}) }}
@@ -26,6 +27,19 @@
         </fieldset>
     </div>
     <div id="routing" class="tab-pane fade">
+        <div class="panel-body" style="padding-bottom:0">
+            <label for="routeTunnel">{{ xlang._('Tunnel') }}</label>
+            <select id="routeTunnel" class="form-control" style="width:280px;max-width:100%;margin-left:8px"></select>
+            <p id="routeHint" class="help-block"></p>
+            <div id="routeTunnelCard" class="well well-sm"></div>
+        </div>
+        <div id="tunnelRoutingFields" hidden>
+        {{ partial("layout_partials/base_form", {'fields': tunnelRoutingForm, 'id': 'frm_tunnel_routing'}) }}
+        </div>
+        <div class="panel-body" style="padding-bottom:0">
+            <h4>{{ xlang._('Shared destination lists') }}</h4>
+            <p class="help-block">{{ xlang._('These lists are not part of a tunnel. A firewall rule matches them and sends that traffic to one tunnel gateway.') }}</p>
+        </div>
         {{ partial("layout_partials/base_form", {'fields': routingForm, 'id': 'frm_routing_settings'}) }}
         {{ partial('OPNsense/Xray/partials/tab_routing_lists') }}
         <table id="communityControls" class="table table-condensed opnsense_standard_table">

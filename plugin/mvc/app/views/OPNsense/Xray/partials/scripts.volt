@@ -99,30 +99,127 @@
         var instanceTestCache   = {};
         var editingUuid = '';
         var tunnelFormLoaded = false;
+        var loadedFormUuid = '';
+        var routeFormUuid = '';
+        var tunnelRows = [];
+        function loadTunnelForm() {
+            var uuid = editingUuid;
+            if (!uuid) return;
+            $('#tunnelEditName').text($('#tunnelRows tr[data-uuid="' + uuid + '"] strong').text() || uuid);
+            mapDataToFormUI({'frm_tunnel_settings': '/api/xray/instance/getItem/' + uuid}).done(function (data) {
+                if (!data.frm_tunnel_settings) return;
+                loadedFormUuid = uuid;
+                tunnelFormLoaded = true;
+                $('#tunnelSettings').prop('disabled', false);
+                formatTokenizersUI();
+                $('#frm_tunnel_settings .selectpicker').selectpicker('refresh');
+                applyTransportFields();
+            });
+        }
+        function applyTransportFields() {
+            var hysteria = $('[id="instance.transport"]').val() === 'hysteria2';
+            ['instance.probe_url', 'instance.probe_interval', 'instance.loglevel'].forEach(function (id) {
+                $('[id="' + id + '"]').closest('tr').toggle(!hysteria);
+            });
+            $('[id="instance.probe_url"]').closest('tr').prev().toggle(!hysteria);
+        }
+        $(document).on('change', '[id="instance.transport"]', applyTransportFields);
+        function loadRouteForm() {
+            var uuid = $('#routeTunnel').val();
+            if (!uuid) return;
+            mapDataToFormUI({'frm_tunnel_routing': '/api/xray/instance/getItem/' + uuid}).done(function (data) {
+                if (!data.frm_tunnel_routing) return;
+                routeFormUuid = uuid;
+                formatTokenizersUI();
+                $('#frm_tunnel_routing .selectpicker').selectpicker('refresh');
+                renderRouteCard();
+            });
+        }
+        function renderRouteCard() {
+            var uuid = $('#routeTunnel').val();
+            var row = null;
+            tunnelRows.forEach(function (item) { if (item.uuid === uuid) row = item; });
+            var card = $('#routeTunnelCard'), hint = $('#routeHint');
+            if (!row) { card.empty(); hint.text(''); return; }
+            var hysteria = row.transport === 'hysteria2';
+            hint.text(hysteria
+                ? '{{ xlang._("Everything a firewall rule sends to this gateway goes to the one server on the Endpoints tab. There is no Xray server list and no geosite split inside the tunnel.") }}'
+                : '{{ xlang._("Everything a firewall rule sends to this gateway goes to the Xray servers on the Endpoints tab. The lists below are shared and only choose which destinations a rule can match.") }}');
+            card.empty();
+            card.append($('<div>').text((hysteria ? 'Hysteria2' : 'Xray') + ' · ' + (row.server_address || '{{ xlang._("server not set") }}')));
+            card.append($('<div>').text('{{ xlang._("Gateway") }}: ' + (row.gateway_name || '{{ xlang._("not created") }}')));
+            if (row.assignment && row.gateway_name) {
+                card.append($('<button type="button" class="btn btn-default btn-sm" id="routeMakeRule" style="margin-top:8px">').html('<i class="fa fa-filter"></i> {{ xlang._("Firewall rule") }}'));
+            }
+        }
+        $('#routeTunnelCard').on('click', '#routeMakeRule', function () {
+            var uuid = $('#routeTunnel').val();
+            $('#tunnelRows tr[data-uuid="' + uuid + '"] .xray-rule').trigger('click');
+        });
         function loadTunnel() {
-            return $.post('/api/xray/instance/searchItem', {current:1,rowCount:1}, function (data) {
-                var tunnel = (data.rows || [])[0];
-                if (!tunnel) { $('#singleTunnel .xray-gateway').prop('disabled', true); return; }
-                editingUuid = tunnel.uuid;
-                if (!tunnelFormLoaded) {
-                    mapDataToFormUI({'frm_tunnel_settings': '/api/xray/instance/getItem/' + editingUuid}).done(function (data) {
-                        if (!data.frm_tunnel_settings) return;
-                        tunnelFormLoaded = true;
-                        $('#tunnelSettings').prop('disabled', false);
-                        formatTokenizersUI();
-                        $('#frm_tunnel_settings .selectpicker').selectpicker('refresh');
+            return $.post('/api/xray/instance/searchItem', {current:1,rowCount:-1}, function (data) {
+                var rows = data.rows || [];
+                tunnelRows = rows;
+                var tunnel = rows[0];
+                if (!tunnel) { editingUuid = ''; loadedFormUuid = ''; $('#tunnelRows').empty(); $('#tunnelEditName').text(''); return; }
+                if (!editingUuid || !rows.some(function (t) { return t.uuid === editingUuid; })) editingUuid = tunnel.uuid;
+                var body = $('#tunnelRows').empty();
+                rows.forEach(function (t) {
+                    var row = $('<tr>').attr('data-uuid', t.uuid)
+                        .attr('data-tun', t.tun_interface)
+                        .attr('data-assigned', t.assignment || '')
+                        .attr('data-peer', t.gateway_peer || '')
+                        .attr('data-gateway', t.gateway_name || '')
+                        .attr('data-transport', t.transport || 'xray')
+                        .toggleClass('info', t.uuid === editingUuid)
+                        .css('cursor', 'pointer');
+                    row.append($('<td>').append($('<strong>').text(t.name))
+                        .append(' ')
+                        .append($('<span class="label label-info">').text(t.transport === 'hysteria2' ? 'Hysteria2' : 'Xray'))
+                        .append($('<div class="text-muted">').text(t.server_address || '')));
+                    row.append($('<td>').text(t.tun_interface + (t.assignment ? ' (' + t.assignment + ')' : '')));
+                    row.append($('<td>').text((t.socks5_listen || '127.0.0.1') + ':' + t.socks5_port));
+                    row.append($('<td>').text(t.proxy_count || 0));
+                    var toggle = $('<button type="button" class="btn btn-xs xray-toggle">')
+                        .addClass(String(t.enabled) === '1' ? 'btn-success' : 'btn-default')
+                        .text(String(t.enabled) === '1' ? '{{ xlang._("Enabled") }}' : '{{ xlang._("Disabled") }}');
+                    row.append($('<td>').append(toggle).append(' ')
+                        .append($('<span class="label label-default xray-run">').text('...')));
+                    var actions = $('<td class="xray-row-actions">');
+                    actions.append($('<button type="button" class="btn btn-xs btn-default xray-assign"><i class="fa fa-sitemap"></i></button>').attr('title', '{{ xlang._("Interface") }}'));
+                    actions.append($('<button type="button" class="btn btn-xs btn-default xray-gateway"><i class="fa fa-plus"></i></button>').attr('title', t.gateway_name || '{{ xlang._("Gateway") }}').prop('disabled', !t.assignment || !!t.gateway_name));
+                    actions.append($('<button type="button" class="btn btn-xs btn-default xray-rule"><i class="fa fa-filter"></i></button>').attr('title', '{{ xlang._("Firewall rule") }}'));
+                    actions.append($('<button type="button" class="btn btn-xs btn-danger xray-del"><i class="fa fa-trash"></i></button>'));
+                    row.append(actions);
+                    body.append(row);
+                });
+                if (loadedFormUuid !== editingUuid) loadTunnelForm();
+                $.getJSON('/api/xray/service/statusAll').done(function (status) {
+                    $('#tunnelRows tr').each(function () {
+                        var s = status[$(this).attr('data-uuid')] || {};
+                        $(this).find('.xray-run').text(s.status === 'ok' ? '{{ xlang._("running") }}' : '{{ xlang._("stopped") }}')
+                            .toggleClass('label-success', s.status === 'ok').toggleClass('label-default', s.status !== 'ok');
                     });
-                }
-                $('#tunnelName').text(tunnel.name + ' · ' + tunnel.tun_interface);
-                $('#singleTunnel button').attr('data-tun', tunnel.tun_interface)
-                    .attr('data-assigned', tunnel.assignment || '').prop('disabled', false);
-                $('#singleTunnel .xray-gateway').attr('data-peer', tunnel.gateway_peer || '')
-                    .prop('disabled', !tunnel.assignment);
+                });
                 populateInstanceSelects();
+                renderRouteCard();
+                $(document).trigger('xrayTunnelsReady');
             }, 'json');
         }
         loadTunnel();
         $(document).on('xrayTunnelChanged', loadTunnel);
+        $('#tunnelRows').on('click', 'tr', function (e) {
+            if ($(e.target).closest('button,a').length) return;
+            var uuid = $(this).attr('data-uuid');
+            if (!uuid || uuid === editingUuid) return;
+            editingUuid = uuid;
+            $('#tunnelRows tr').removeClass('info');
+            $(this).addClass('info');
+            loadTunnelForm();
+            ['#epTunnel', '#routeTunnel', '#diagInstanceSelect', '#logInstanceSelect'].forEach(function (sel) {
+                if ($(sel).find('option[value="' + uuid + '"]').length) $(sel).val(uuid).trigger('change');
+            });
+        });
         function createNetworkItem(url, payload, button, done) {
             button.prop('disabled', true);
             $.post(url, payload, null, 'json').done(function (reply) {
@@ -135,9 +232,9 @@
             }).fail(function (xhr) { window.alert('{{ xlang._("OPNsense error: HTTP ") }}' + xhr.status); })
               .always(function () { button.prop('disabled', false); });
         }
-        $('#singleTunnel').on('click', '.xray-assign', function () {
-            var button = $(this).prop('disabled', true);
-            $.post('/api/xray/service/setupInterface', {}, null, 'json').done(function(reply) {
+        $('#tunnelRows').on('click', '.xray-assign', function () {
+            var button = $(this).prop('disabled', true), row = button.closest('tr');
+            $.post('/api/xray/service/setupInterface/' + encodeURIComponent(row.attr('data-uuid')), {}, null, 'json').done(function(reply) {
                 if (reply.result === 'saved') {
                     window.alert('{{ xlang._("Interface enabled and configured:") }} ' + reply.address + '\n{{ xlang._("Tunnel gateway address:") }} ' + reply.peer);
                     loadTunnel();
@@ -148,25 +245,44 @@
                 }
             }).fail(function(){ window.alert('{{ xlang._("Request failed") }}'); })
               .always(function(){ button.prop('disabled', false); });
-        }).on('click', '.xray-gateway', async function () {
-            var button = $(this).prop('disabled', true);
-            try { await loadTunnel(); } catch (error) { button.prop('disabled', true); return; }
-            var assigned = button.attr('data-assigned');
-            if (!assigned) { window.alert('{{ xlang._("Assign and configure the interface first.") }}'); return; }
-            var gateway = button.attr('data-peer') || window.prompt('{{ xlang._("Gateway IPv4 address for ") }}' + button.attr('data-tun') + '{{ xlang._(" (tunnel peer address)") }}');
-            if (!gateway || !gateway.trim()) return;
+        }).on('click', '.xray-gateway', function () {
+            var button = $(this).prop('disabled', true), row = button.closest('tr');
+            var assigned = row.attr('data-assigned');
+            if (!assigned) { window.alert('{{ xlang._("Assign and configure the interface first.") }}'); button.prop('disabled', false); return; }
+            var gateway = row.attr('data-peer') || window.prompt('{{ xlang._("Gateway IPv4 address for ") }}' + row.attr('data-tun') + '{{ xlang._(" (tunnel peer address)") }}');
+            if (!gateway || !gateway.trim()) { button.prop('disabled', false); return; }
             createNetworkItem('/api/routing/settings/addGateway', {gateway_item: {
                 name: 'XRAY_' + assigned.toUpperCase() + '_GW', interface: assigned, gateway: gateway.trim(),
                 ipprotocol: 'inet', defaultgw: '0', fargw: '1', monitor_disable: '1'
             }}, button, function () { window.alert('{{ xlang._("Gateway saved. Apply changes in System → Gateways → Configuration.") }}'); });
-        });
-
-        $('#singleTunnel').on('click', '.xray-rule', function () {
-            var button = $(this), assigned = button.attr('data-assigned');
+        }).on('click', '.xray-rule', function () {
+            var button = $(this), row = button.closest('tr'), assigned = row.attr('data-assigned');
             if (!assigned) { window.alert('{{ xlang._("Assign and configure the interface first.") }}'); return; }
-            var gateway = 'XRAY_' + assigned.toUpperCase() + '_GW';
+            var gateway = row.attr('data-gateway') || ('XRAY_' + assigned.toUpperCase() + '_GW');
             if (!window.confirm('{{ xlang._("Create an IPv4 LAN rule for XRAY_HOSTS via gateway") }} ' + gateway + '?')) return;
-            createNetworkItem('/api/xray/service/setupRule', {}, button, function () { window.alert('{{ xlang._("Rule saved. Check its order and apply it in Firewall Rules.") }}'); });
+            createNetworkItem('/api/xray/service/setupRule/' + encodeURIComponent(row.attr('data-uuid')), {}, button, function () { window.alert('{{ xlang._("Rule saved. Check its order and apply it in Firewall Rules.") }}'); });
+        }).on('click', '.xray-toggle', function () {
+            var button = $(this).prop('disabled', true), uuid = button.closest('tr').attr('data-uuid');
+            $.post('/api/xray/instance/toggleItem/' + encodeURIComponent(uuid), {}, null, 'json').done(function (reply) {
+                if (reply.result === 'saved' || reply.changed) loadTunnel();
+                else window.alert(reply.message || '{{ xlang._("OPNsense rejected the changes.") }}');
+            }).fail(function () { window.alert('{{ xlang._("Request failed") }}'); })
+              .always(function () { button.prop('disabled', false); });
+        }).on('click', '.xray-del', function () {
+            var row = $(this).closest('tr');
+            if (!window.confirm('{{ xlang._("Delete tunnel") }} ' + row.find('strong').text() + '?')) return;
+            $.post('/api/xray/instance/delItem/' + encodeURIComponent(row.attr('data-uuid')), {}, null, 'json').done(function (reply) {
+                if (reply.result === 'deleted') loadTunnel();
+                else window.alert(reply.message || '{{ xlang._("OPNsense rejected the changes.") }}');
+            }).fail(function () { window.alert('{{ xlang._("Request failed") }}'); });
+        });
+        $('#btnAddTunnel').on('click', function () {
+            var button = $(this).prop('disabled', true);
+            $.post('/api/xray/instance/addItem', {}, null, 'json').done(function (reply) {
+                if (reply.result === 'saved') loadTunnel();
+                else window.alert(reply.message || Object.values(reply.validations || {}).join('\n') || '{{ xlang._("OPNsense rejected the changes.") }}');
+            }).fail(function () { window.alert('{{ xlang._("Request failed") }}'); })
+              .always(function () { button.prop('disabled', false); });
         });
 
         // ── General settings form ───────────────────────────────────
@@ -227,14 +343,20 @@
                 if (!editingUuid || !tunnelFormLoaded) return dfObj.reject();
                 function failed() { dfObj.reject(); }
                 saveFormToEndpoint('/api/xray/instance/setItem/' + editingUuid, 'frm_tunnel_settings', function () {
+                    function saveGeneral() {
                     saveFormToEndpoint('/api/xray/general/set', 'frm_general_settings', function () {
                         saveFormToEndpoint('/api/xray/general/set', 'frm_watchdog_settings', function () {
                             saveFormToEndpoint('/api/xray/general/set', 'frm_routing_settings', function () {
+                                loadedFormUuid = '';
                                 loadTunnel();
                                 dfObj.resolve();
                             }, false, failed);
                         }, false, failed);
                     }, false, failed);
+                    }
+                    if (routeFormUuid && routeFormUuid === $('#routeTunnel').val()) {
+                        saveFormToEndpoint('/api/xray/instance/setItem/' + routeFormUuid, 'frm_tunnel_routing', saveGeneral, false, failed);
+                    } else saveGeneral();
                 }, false, failed);
                 return dfObj;
             }
@@ -256,7 +378,7 @@
                 $('#badge_xray')
                     .removeClass('label-success label-danger label-default')
                     .addClass(xok ? 'label-success' : 'label-danger')
-                    .text('xray-core: ' + (xok ? 'running' : 'stopped'));
+                    .text('proxy: ' + (xok ? 'running' : 'stopped'));
                 $('#badge_tun')
                     .removeClass('label-success label-danger label-default')
                     .addClass(tok ? 'label-success' : 'label-danger')
@@ -364,20 +486,33 @@
                     var rows = (data && data.rows) ? data.rows : [];
                     var $diagSel = $('#diagInstanceSelect');
                     var $logSel = $('#logInstanceSelect');
+                    var $epSel = $('#epTunnel');
+                    var $routeSel = $('#routeTunnel');
                     var savedDiag = $diagSel.val();
                     var savedLog = $logSel.val();
+                    var savedEp = $epSel.val();
+                    var savedRoute = $routeSel.val();
                     $diagSel.empty();
                     $logSel.empty();
+                    $epSel.empty();
+                    $routeSel.empty();
                     $.each(rows, function (_, row) {
-                        $diagSel.append($('<option></option>').val(row.uuid).text(row.name || row.uuid));
-                        $logSel.append($('<option></option>').val(row.uuid).text(row.name || row.uuid));
+                        var kind = row.transport === 'hysteria2' ? 'Hysteria2' : 'Xray';
+                        var option = $('<option></option>').val(row.uuid).attr('data-transport', row.transport || 'xray').text((row.name || row.uuid) + ' · ' + kind);
+                        $diagSel.append(option.clone());
+                        $logSel.append(option.clone());
+                        $epSel.append(option.clone());
+                        $routeSel.append(option.clone());
                     });
-                    if (savedDiag && $diagSel.find('option[value="' + savedDiag + '"]').length) {
-                        $diagSel.val(savedDiag);
+                    function keep($sel, saved) {
+                        if (saved && $sel.find('option[value="' + saved + '"]').length) $sel.val(saved);
+                        else if (editingUuid && $sel.find('option[value="' + editingUuid + '"]').length) $sel.val(editingUuid);
                     }
-                    if (savedLog && $logSel.find('option[value="' + savedLog + '"]').length) {
-                        $logSel.val(savedLog);
-                    }
+                    keep($diagSel, savedDiag);
+                    keep($logSel, savedLog);
+                    keep($epSel, savedEp);
+                    keep($routeSel, savedRoute);
+                    renderRouteCard();
                 }
             });
         }
@@ -429,6 +564,8 @@
         $('#diagInstanceSelect').on('change', function () {
             loadDiagnostics();
         });
+        $('#routeTunnel').on('change', function () { loadRouteForm(); renderRouteCard(); });
+        $('a[href="#routing"]').on('shown.bs.tab', loadRouteForm);
         $('#logInstanceSelect').on('change', function () {
             loadLog("/api/xray/service/xraylog", 'logCoreContent', 'logCoreRefreshBtn');
         });

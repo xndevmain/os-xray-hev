@@ -7,6 +7,12 @@
         <hint>e.g. default, work, streaming</hint>
     </field>
     <field>
+        <id>instance.transport</id>
+        <label>Transport</label>
+        <type>dropdown</type>
+        <help>Xray uses the server list on the Endpoints tab. Hysteria2 has one server, edited there, and does not use that list.</help>
+    </field>
+    <field>
         <type>subheader</type>
         <label>Tunnel interface</label>
     </field>

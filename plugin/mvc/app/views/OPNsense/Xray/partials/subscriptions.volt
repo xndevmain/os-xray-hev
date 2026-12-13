@@ -15,6 +15,7 @@
       <button type="button" class="btn btn-primary" id="subNew"><i class="fa fa-plus"></i> {{ xlang._('Add subscription') }}</button>
       <button type="button" class="btn btn-default" id="subReload"><i class="fa fa-refresh"></i> {{ xlang._('Refresh') }}</button>
     </div>
+    <p class="help-block">{{ xlang._('Subscriptions fill Xray tunnels only. A Hysteria2 tunnel uses the single server on the Endpoints tab.') }}</p>
     <p class="help-block">{{ xlang._('New servers are disabled. Select the servers you need in Endpoints, then click Apply. Disabled servers stay disabled after updates.') }}</p>
     <span id="subMessage" role="status"></span>
   </div>
