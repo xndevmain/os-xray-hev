@@ -1,87 +1,41 @@
 <form>
     <field>
-        <type>header</type>
-        <label>Server</label>
-    </field>
-    <field>
-        <id>instance.server_address</id>
-        <label>Server Address</label>
+        <id>instance.name</id>
+        <label>Name</label>
         <type>text</type>
-        <help>IP address or hostname of the VLESS+Reality server</help>
-        <hint>e.g. 1.2.3.4 or vpn.example.com</hint>
+        <help>Display name for the tunnel</help>
+        <hint>e.g. default, work, streaming</hint>
     </field>
     <field>
-        <id>instance.server_port</id>
-        <label>Server Port</label>
-        <type>text</type>
-        <help>TCP port the server listens on</help>
-        <hint>Default: 443 (recommended for Reality)</hint>
-    </field>
-    <field>
-        <id>instance.uuid</id>
-        <label>UUID</label>
-        <type>text</type>
-        <help>User UUID configured on the server</help>
-        <hint>Format: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx</hint>
-    </field>
-    <field>
-        <id>instance.flow</id>
-        <label>Flow</label>
+        <id>instance.transport</id>
+        <label>Transport</label>
         <type>dropdown</type>
-        <help>XTLS flow control mode</help>
-        <hint>Use xtls-rprx-vision for VLESS+Reality (required for UDP performance)</hint>
-    </field>
-
-    <field>
-        <type>header</type>
-        <label>Reality Settings</label>
+        <help>Xray uses the server list on the Endpoints tab. Hysteria2 has one server, edited there, and does not use that list.</help>
     </field>
     <field>
-        <id>instance.reality_sni</id>
-        <label>Server Name (SNI)</label>
+        <type>subheader</type>
+        <label>Tunnel interface</label>
+    </field>
+    <field>
+        <id>instance.socks5_listen</id>
+        <label>SOCKS5 Listen Address</label>
         <type>text</type>
-        <help>Domain used for TLS handshake camouflage</help>
-        <hint>Must match a domain the server is configured to impersonate, e.g. www.cloudflare.com</hint>
-    </field>
-    <field>
-        <id>instance.reality_pubkey</id>
-        <label>Public Key</label>
-        <type>text</type>
-        <help>Server x25519 public key for Reality handshake verification</help>
-        <hint>Base64url string, provided by the server admin. Without this key the handshake fails.</hint>
-    </field>
-    <field>
-        <id>instance.reality_shortid</id>
-        <label>Short ID</label>
-        <type>text</type>
-        <help>Optional hex string that helps the server route connections</help>
-        <hint>Leave empty if the server does not require it. Format: up to 16 hex chars (e.g. a1b2c3d4)</hint>
-    </field>
-    <field>
-        <id>instance.reality_fingerprint</id>
-        <label>Fingerprint</label>
-        <type>dropdown</type>
-        <help>TLS ClientHello fingerprint to impersonate</help>
-        <hint>chrome or firefox are safest choices. random picks one each connection.</hint>
-    </field>
-
-    <field>
-        <type>header</type>
-        <label>Tunnel (tun2socks)</label>
+        <help>IP address xray-core binds for its SOCKS5 inbound. hev-socks5-tunnel connects here to forward all TUN traffic through the proxy. Use 127.0.0.1 (loopback, recommended), 0.0.0.0 (all interfaces), or any IP assigned to a real OPNsense interface (e.g. 192.168.1.1). Other 127.x.x.x addresses require a manual lo0 alias on FreeBSD and are not recommended.</help>
+        <hint>e.g. 127.0.0.1 or 0.0.0.0</hint>
     </field>
     <field>
         <id>instance.socks5_port</id>
         <label>SOCKS5 Port</label>
         <type>text</type>
         <help>Local loopback port xray-core binds for SOCKS5 inbound</help>
-        <hint>Default: 10808. tun2socks connects here to forward TUN traffic. Must not be used by another process.</hint>
+        <hint>Default: 10808. hev-socks5-tunnel connects here to forward TUN traffic. Must not be used by another process.</hint>
     </field>
     <field>
         <id>instance.tun_interface</id>
         <label>TUN Interface</label>
         <type>text</type>
-        <help>Virtual network interface created by tun2socks</help>
-        <hint>Default: proxytun2socks0. Must match the name in Interfaces → Assignments.</hint>
+        <help>Virtual network interface created by hev-socks5-tunnel</help>
+        <hint>Default: proxyhev2socks0. Must match the name in Interfaces → Assignments.</hint>
     </field>
     <field>
         <id>instance.mtu</id>
@@ -90,6 +44,10 @@
         <help>Maximum Transmission Unit for the TUN interface</help>
         <hint>Default: 1500. Reduce to 1380 if large packets (e.g. SSH, large downloads) fail or are slow.</hint>
     </field>
+
+    <field><type>subheader</type><label>Proxy health checks</label></field>
+    <field><id>instance.probe_url</id><label>Health check HTTPS URL</label><type>text</type><help>Must be reachable through every proxy. Used by Xray Observatory and Test Connection.</help></field>
+    <field><id>instance.probe_interval</id><label>Probe interval (seconds)</label><type>text</type><help>Pool probes run in the background; switching waits for failed probes to finish.</help></field>
     <field>
         <id>instance.loglevel</id>
         <label>Xray Log Level</label>

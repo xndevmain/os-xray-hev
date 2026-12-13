@@ -9,149 +9,109 @@ function xray_enabled(): bool
 
 function xray_configure(): array
 {
-    return [10 => ['xray_configure_do']];
+    return ['bootup' => ['xray_configure_do:10'], 'dns' => ['xray_restore_tun_address'], 'newwanip' => ['xray_restore_tun_address:2']];
 }
 
+/**
+ * BUG-1 FIX: убрана хрупкая goto-логика управления lock-файлом.
+ *
+ * v3.0.0: итерирует все инстансы из config.xml, для каждого:
+ *   - Захватывает per-instance lock (xray_start_<uuid>.lock)
+ *   - Запускает xray-core + hev-socks5-tunnel если не запущены
+ *   - Ждёт TUN-интерфейс до 5 секунд
+ */
 function xray_configure_do(bool $verbose = false): void
 {
     if (!xray_enabled()) {
         return;
     }
 
-    $cfg  = OPNsense\Core\Config::getInstance()->object();
-    $inst = $cfg->OPNsense->xray->instance ?? null;
-    if (!$inst) {
-        return;
+    // Use the same generator/startup path as Apply: no stale JSON/YAML on boot.
+    exec('/usr/local/opnsense/scripts/Xray/xray-service-control.php start 2>&1', $output, $rc);
+    if ($verbose || $rc !== 0) {
+        echo implode("\n", $output) . "\n";
     }
-
-    $xrayBin  = '/usr/local/bin/xray-core';
-    $xrayConf = '/usr/local/etc/xray-core/config.json';
-    $xrayPid  = '/var/run/xray_core.pid';
-    $t2sBin   = '/usr/local/tun2socks/tun2socks';
-    $t2sConf  = '/usr/local/tun2socks/config.yaml';
-    $t2sPid   = '/var/run/tun2socks.pid';
-    $lockFile = '/var/run/xray_start.lock'; // B7: тот же lock что и в xray-service-control.php
-    $tunIface = (string)($inst->tun_interface ?? 'proxytun2socks0');
-
-    if (!file_exists($xrayBin) || !file_exists($t2sBin)) {
-        return;
-    }
-
-    // B7: пытаемся захватить lock (non-blocking).
-    // Если lock занят — xray-service-control.php уже выполняет start/reconfigure,
-    // дублировать запуск не нужно.
-    $lockFd = fopen($lockFile, 'c');
-    if ($lockFd !== false) {
-        if (!flock($lockFd, LOCK_EX | LOCK_NB)) {
-            // lock занят — другой процесс уже запускает сервисы
-            if ($verbose) {
-                echo "xray: start already in progress (lock held), skipping boot hook launch\n";
-            }
-            fclose($lockFd);
-            // Переходим к reload firewall/routing — это нужно всегда
-            goto reload_network;
-        }
-        fwrite($lockFd, (string)getmypid());
-        fflush($lockFd);
-    }
-
-    // Проверяем — xray уже запущен?
-    $alreadyRunning = false;
-    if (file_exists($xrayPid)) {
-        $pid = (int)trim(file_get_contents($xrayPid));
-        exec('/bin/kill -0 ' . $pid . ' 2>/dev/null', $out, $rc);
-        $alreadyRunning = ($rc === 0);
-    }
-
-    if (!$alreadyRunning) {
-        if ($verbose) {
-            echo "xray: starting xray-core and tun2socks...\n";
-        }
-
-        exec('/usr/sbin/daemon -p ' . escapeshellarg($xrayPid)
-            . ' ' . escapeshellarg($xrayBin)
-            . ' run -c ' . escapeshellarg($xrayConf)
-            . ' > /dev/null 2>&1 &');
-
-        sleep(1);
-
-        exec('/usr/sbin/daemon -p ' . escapeshellarg($t2sPid)
-            . ' ' . escapeshellarg($t2sBin)
-            . ' -config ' . escapeshellarg($t2sConf)
-            . ' > /dev/null 2>&1 &');
-
-        // Ждём появления TUN-интерфейса до 5 секунд
-        $rc = 1;
-        for ($i = 0; $i < 5; $i++) {
-            exec('/sbin/ifconfig ' . escapeshellarg($tunIface) . ' 2>/dev/null', $o, $rc);
-            if ($rc === 0) {
-                break;
-            }
-            sleep(1);
-        }
-
-        if ($verbose) {
-            echo "xray: TUN {$tunIface} " . ($rc === 0 ? "up" : "not found after 5s") . "\n";
-        }
-    }
-
-    // Освобождаем lock
-    if ($lockFd !== false) {
-        flock($lockFd, LOCK_UN);
-        fclose($lockFd);
-        @unlink($lockFile);
-    }
-
-    reload_network:
-
-    // Перезапускаем firewall и routing — то же что делает кнопка Apply.
-    // Подключаем нужные файлы явно на случай раннего boot.
-    @include_once('filter.inc');
-    @include_once('interfaces.inc');
-    @include_once('system.inc');
-
-    if ($verbose) {
-        echo "xray: reloading firewall rules...\n";
-    }
-
-    // Перезагружаем pf-правила — без этого трафик через TUN заблокирован
-    if (function_exists('filter_configure_sync')) {
-        filter_configure_sync();
-    } elseif (function_exists('filter_configure')) {
-        filter_configure();
-    }
-
-    if ($verbose) {
-        echo "xray: reconfiguring routing...\n";
-    }
-
-    // Пересчитываем маршруты — без этого gateway на TUN не активен
-    if (function_exists('system_routing_configure')) {
-        system_routing_configure();
-    }
-
-    if ($verbose) {
-        echo "xray: boot setup complete\n";
-    }
+    exec('/usr/local/opnsense/scripts/Xray/xray-routing-control.php start 2>&1', $routingOutput, $routingRc);
+    if ($verbose || $routingRc !== 0) echo implode("\n", $routingOutput) . "\n";
 }
 
+/**
+ * v3.0.0: регистрирует один сервис на каждый инстанс.
+ */
 function xray_services()
 {
-    $services   = [];
-    $services[] = [
-        'description' => 'Xray',
-        'configd'     => [
-            'restart' => ['xray restart'],
-            'start'   => ['xray start'],
-            'stop'    => ['xray stop'],
-        ],
-        'name'    => 'xray',
-        'pidfile' => '/var/run/xray_core.pid',
-    ];
+    $services  = [];
+    $cfg       = OPNsense\Core\Config::getInstance()->object();
+    $instances = $cfg->OPNsense->xray->instances ?? null;
+
+    if ($instances) {
+        foreach ($instances->instance as $inst) {
+            $inst_uuid = (string)$inst['uuid'];
+            if ($inst_uuid === '' || !xray_enabled()) {
+                continue;
+            }
+            $name       = (string)($inst->name ?? 'default');
+            $services[] = [
+                'description' => 'Xray (' . $name . ')',
+                'configd'     => [
+                    'restart' => ['xray restart ' . $inst_uuid],
+                    'start'   => ['xray start '   . $inst_uuid],
+                    'stop'    => ['xray stop '    . $inst_uuid],
+                ],
+                'name'    => 'xray',
+                'pidfile' => "/var/run/xray_core_{$inst_uuid}.pid",
+            ];
+        }
+    }
+
     return $services;
+}
+
+/**
+ * E1: регистрирует cron-задание для watchdog.
+ */
+function xray_cron(): array
+{
+    return [
+        ['autocron' => ['/usr/local/sbin/configctl xray watchdog', '*']],
+        ['autocron' => ['/usr/local/opnsense/scripts/Xray/update-lists.php', '23', '4']],
+        ['autocron' => ['/usr/local/opnsense/scripts/Xray/update-ip-lists.php', '*/30']],
+        ['autocron' => ['/usr/local/opnsense/scripts/Xray/subscriptions.php auto', '*/5']],
+    ];
+}
+
+function xray_cron_watchdog(): void
+{
+    (new OPNsense\Core\Backend())->configdRun('xray watchdog');
 }
 
 function xray_xmlrpc_sync()
 {
     return [];
+}
+
+/** Restore the peer required by FreeBSD after native interface address changes. */
+function xray_restore_tun_address($verbose = false, $interfaces = []): void
+{
+    $cfg = OPNsense\Core\Config::getInstance()->object();
+    foreach ($cfg->OPNsense->xray->instances->instance ?? [] as $instance) {
+        $device = (string)$instance->tun_interface;
+        if (!preg_match('/^[a-zA-Z][a-zA-Z0-9_]{0,14}$/D', $device)) continue;
+        foreach ($cfg->interfaces->children() as $key => $item) {
+            if ($interfaces && !in_array($key, (array)$interfaces)) continue;
+            $ip = (string)$item->ipaddr;
+            if ((string)$item->if !== $device || !isset($item->enable) || (string)$item->subnet !== '30'
+                || !filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) continue;
+            $host = ip2long($ip) & 3;
+            if ($host !== 1 && $host !== 2) continue;
+            $details = [];
+            exec('/sbin/ifconfig ' . escapeshellarg($device) . ' 2>/dev/null', $details, $rc);
+            if ($rc || !preg_grep('/groups:.*\btun\b/', $details)) continue;
+            $peer = long2ip(ip2long($ip) ^ 3);
+            if (preg_grep('/\binet ' . preg_quote($ip, '/') . ' --> ' . preg_quote($peer, '/') . '\s/', $details)) continue;
+            exec('/sbin/ifconfig ' . escapeshellarg($device) . ' inet ' . escapeshellarg($ip . '/30')
+                . ' ' . escapeshellarg($peer) . ' up', $output, $rc);
+            if (!$rc) system_routing_configure($verbose, $key);
+        }
+    }
 }

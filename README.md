@@ -1,274 +1,66 @@
-# os-xray v1.3.0
+# os-xray-hev — fork of MrTheory/os-xray
 
-**Xray-core (VLESS+Reality) VPN plugin for OPNsense**
+An experimental OPNsense plugin combining **Xray-core**, **HevSocks5Tunnel**, and Unbound/PF destination lists.
 
-Xray-core с протоколом VLESS+Reality + tun2socks — нативный VPN-клиент для OPNsense с поддержкой селективной маршрутизации. Обходит DPI-блокировки за счёт маскировки трафика под легитимный TLS.
+This is a fork of [MrTheory/os-xray](https://github.com/MrTheory/os-xray), originally authored by Pavel. The original BSD-2-Clause license and copyright are preserved. This fork is independently maintained by [xndevmain](https://github.com/xndevmain); it is not an official OPNsense plugin or an upstream-author release.
 
----
+[Русская инструкция](README.ru.md) · [Audit report](docs/PUBLIC-AUDIT.txt) · [Security and limitations](docs/SECURITY.txt)
 
-## Возможности
+**Status: 4.2.0-beta.1.** Tested host: OPNsense 26.7, FreeBSD 15.1 amd64, PHP 8.5, Xray 26.10.31, HevSocks5Tunnel 2.19.3 and Unbound 1.25.1. Other versions are not claimed supported. Use a configuration backup and retain console access.
 
-- Импорт VLESS-ссылки одной кнопкой — **Import VLESS link → Parse & Fill**
-- Полная поддержка параметров VLESS+Reality (UUID, flow, SNI, PublicKey, ShortID, Fingerprint)
-- Управление туннелем через GUI: **VPN → Xray**
-- При установке автоматически определяет и импортирует существующий конфиг xray-core и tun2socks
-- Совместимость с селективной маршрутизацией OPNsense (Firewall Aliases + Rules + Gateway)
-- Статус сервисов xray-core и tun2socks обновляется в GUI каждые 5 секунд
-- **Кнопка Test Connection** — проверяет, что xray-core реально проксирует трафик
-- **Вкладка Log** — просмотр последних 150 строк boot-лога прямо в GUI
-- **Автозапуск после ребута** — интерфейс поднимается автоматически, нажимать Apply вручную не нужно
-- ACL-права — доступ к GUI и API только для авторизованных пользователей с ролью `page-vpn-xray`
+## Changes in this fork
 
----
+- One Xray/Hev tunnel; multiple selected endpoints with Observatory/leastPing failover.
+- VLESS, VMess, Trojan and Shadowsocks URI/Base64/Xray JSON imports and managed HTTPS subscriptions.
+- Per-server enabled state survives updates and renames. New servers are disabled; removed servers retain a tombstone. Up to 32 selected distinct servers and 1024 catalog records.
+- Subscription refresh schedules, bounded HTTPS downloads with public-address/redirect checks, runtime validation and activation rollback.
+- A Routing tab for geosite/geoip categories and custom domain/hostname lists. Unbound adds DNS answers to the external `XRAY_HOSTS` PF alias; **OPNsense firewall rules decide which traffic enters the tunnel**.
+- Multiple native downloadable routing entries of two kinds. IP entries combine up to 16 HTTPS IP/CIDR feeds and inline networks into their own stable external alias; domain entries combine up to 16 HTTPS suffix-domain feeds (IDNA/punycode normalized) and inline domains that Unbound learns into the alias. A Discord voice preset and port-scoped LAN-rule helper are included; deleting a domain list also removes its helper rules, cache, managed alias and learned broker state.
+- Interface, gateway and rule setup helpers, endpoint checks, native tables and EN/RU localization.
 
-## Стек
+## Installation
 
-```
-xray-core (VLESS+Reality)
-    ↓ SOCKS5 127.0.0.1:10808
-tun2socks
-    ↓ TUN интерфейс proxytun2socks0
-OPNsense Gateway PROXYTUN_GW
-    ↓
-Firewall Rules (селективная маршрутизация)
-```
+Obtain Xray-core and HevSocks5Tunnel from their upstream projects and verify their distributions. Install executable files as `/usr/local/bin/xray-core` and `/usr/local/bin/hev-socks5-tunnel`. Python 3 with sqlite3 and dnspython, PHP 8.3+ with curl and Phalcon, and OPNsense Unbound with its Python module are required. The installer does not download or replace binary dependencies.
 
----
-
-## Системные требования
-
-| Компонент  | Версия                  |
-|------------|-------------------------|
-| OPNsense   | 25.x / 26.x             |
-| FreeBSD    | 14.x amd64              |
-| xray-core  | Любая актуальная        |
-| tun2socks  | Любая актуальная        |
-
----
-
-## Установка
+Extract the complete release archive, verify its SHA-256 against the release checksum, then as root:
 
 ```sh
-fetch -o /tmp/os-xray-v3.tar https://raw.githubusercontent.com/MrTheory/os-xray/refs/heads/main/os-xray-v4.tar
-cd /tmp && tar xf os-xray-v4.tar
+sh install.sh --check
 sh install.sh
 ```
 
-Установщик автоматически:
+The installer backs up existing files/configuration, checks models/templates before copying files, and preserves running tunnel processes. Review configuration and click Apply after installation. Automatic migration supports the current single-tunnel outbound JSON schema. Legacy wizard schemas and multiple instances are rejected before replacement and require a manual migration; do not install over them blindly.
 
-- Проверит наличие бинарников xray-core и tun2socks — если их нет, выведет ссылки для скачивания
-- Проверит, не занят ли SOCKS5-порт (10808 по умолчанию) другим процессом
-- Найдёт существующие конфиги и импортирует их в OPNsense (поля в GUI заполнятся сразу)
-- Скопирует все файлы плагина, перезапустит configd, очистит кеши
-- Установит boot-скрипт для автозапуска после ребута
+1. Open **VPN → Xray → Subscriptions**, add a named HTTPS URL; the initial download starts immediately. Alternatively import links/files in **Endpoints**.
+2. Enable the required endpoints; new subscription servers are disabled by default. Click **Apply**.
+3. In **General**, enable Xray and configure the tunnel. Create/assign its interface, then its peer gateway. For `/30` assignments the helper chooses the other usable address.
+4. In **Routing**, download community databases, choose categories/custom domains, and click **Apply Firewall Lists**. Add any number of **Downloaded routing lists** of kind IP or Domain; each entry may combine several source URLs. Use **Download and apply all** to refresh their native aliases.
+5. For a downloaded list, use its filter button to create native LAN rules. When destination UDP ports are configured, the helper creates one scoped rule per range; review and apply them in the standard Firewall UI.
+6. Review the LAN rule using destination `XRAY_HOSTS` and the tunnel gateway. It must precede a generic LAN allow rule while retaining earlier restrictions. The helper saves a rule; review and apply it in the native firewall UI.
+7. Clients must use OPNsense Unbound for domain-driven lists. Verify both endpoint health and the actual LAN → firewall → TUN path.
 
----
+A subscription's refresh interval is checked every five minutes. Turning off an endpoint is persistent. Changing credentials/address/transport creates a new disabled identity. Missing servers are excluded; returning identities retain their previous choice. Existing manual endpoints are not automatically assigned to a subscription because old imports did not retain source URLs. Disabling the last selected endpoint requires disabling Xray first.
 
-## Настройка в GUI
+Automatic activation occurs only when the running configuration matches the previously saved configuration. Pending manual changes or a stopped service require a later Apply; refresh does not deliberately start a stopped tunnel. Existing connections may need to reconnect after failover.
 
-Обнови браузер (`Ctrl+F5`) → **VPN → Xray**
-
-1. Вкладка **Instance** → кнопка **Import VLESS link** → вставь ссылку → **Parse & Fill**
-2. Вкладка **General** → установи галку **Enable Xray**
-3. Нажми **Apply**
-4. Кнопка **Test Connection** — убедись, что туннель работает (показывает HTTP 200)
-
----
-
-## Интерфейс и шлюз
-
-| Шаг | Путь в GUI | Значение |
-|-----|-----------|----------|
-| Назначить интерфейс | Interfaces → Assignments | + Add: proxytun2socks0 |
-| Включить и настроить | Interfaces → \<имя\> | Enable ✓, IPv4: Static, IP: `10.255.0.1/30` |
-| **Предотвратить удаление** | Interfaces → \<имя\> | **Prevent interface removal ✓** |
-| Создать шлюз | System → Gateways → Add | Gateway IP: `10.255.0.2`, Far Gateway ✓, Monitoring off ✓ |
-
-> **Важно:** галочка **Prevent interface removal** обязательна — без неё OPNsense может удалить интерфейс из конфига при ребуте, если tun2socks ещё не успел его создать.
-
----
-
-## Селективная маршрутизация
-
-- **Firewall → Aliases** — создай список IP/сетей/доменов для маршрутизации через VPN
-- **Firewall → Rules → LAN** — добавь правило: Source = LAN net, Destination = alias, Gateway = PROXYTUN_GW
-
-MSS Clamping для Xray не требуется (в отличие от WireGuard).
-
----
-
-## Автозапуск после ребута
-
-После ребута интерфейс `proxytun2socks0` поднимается автоматически — xray и tun2socks стартуют, интерфейс получает IP, firewall rules перезагружаются. Вручную нажимать Apply не нужно.
-
-Работает через два механизма с защитой от двойного запуска (flock):
-- **`xray_configure_do()`** — boot hook (приоритет 10), запускает процессы на раннем этапе загрузки
-- **`/usr/local/etc/rc.syshook.d/start/50-xray`** — финальный скрипт, поднимает интерфейс и применяет routing/firewall когда OPNsense полностью загружен
-
-Лог сохраняется в `/tmp/xray_syshook.log` (дозапись, ротация при превышении 50 KB). Просмотреть прямо в GUI: вкладка **Log** → кнопка **Refresh**.
-
----
-
-## Остановка сервиса
-
-При остановке (`Stop` в GUI или `Apply` с отключённым Enable) плагин:
-1. Останавливает tun2socks
-2. **Удаляет TUN-интерфейс** (`ifconfig proxytun2socks0 destroy`) — OPNsense перестаёт считать шлюз живым
-3. Останавливает xray-core
-
-Это предотвращает ситуацию, когда трафик уходит в никуда после остановки VPN.
-
----
-
-## Удаление
+## Removal and recovery
 
 ```sh
-cd /tmp/os-xray-v3
 sh install.sh uninstall
 ```
 
----
+Removal stops plugin processes, detaches the Unbound callback and regenerates cron. It retains config.xml settings, binary dependencies, logs and geodata. Review/remove firewall rules, gateways and interface assignments that you created. Backup paths are printed by the installer under `/root/os-xray-backup.*`. Restore compatible code and configuration together; do not overwrite newer unrelated firewall settings with an old full backup.
 
-## Устранение неполадок
+## Development
 
-**Меню VPN → Xray не появляется**
 ```sh
-rm -f /var/lib/php/tmp/opnsense_menu_cache.xml
-# Затем Ctrl+F5
+python3 tools/check.py
+python3 tests/failover.py /path/to/xray
+python3 tools/build_release.py
 ```
 
-**Проверить статус сервисов**
-```sh
-/usr/local/opnsense/scripts/Xray/xray-service-control.php status
-# {"status":"ok","xray_core":"running","tun2socks":"running"}
-```
+`tools/check.py` requires PHP, Python and Node.js. FreeBSD root integration tests (`tests/freebsd_unbound.py`) use an isolated Unbound process and test PF table. Release archives use an explicit allowlist; local test output, credentials, router backups and internal deployment notes are excluded. CI runs on GitHub-hosted runners with read-only repository permissions.
 
-**Проверить соединение через туннель**
-```sh
-curl --socks5 127.0.0.1:10808 -s -o /dev/null -w "%{http_code}" https://1.1.1.1 --max-time 5
-# 200 = OK
-```
+Upstream dependencies: [Xray-core](https://github.com/XTLS/Xray-core), [HevSocks5Tunnel](https://github.com/heiher/hev-socks5-tunnel), [OPNsense](https://github.com/opnsense/core), [v2fly community lists](https://github.com/v2fly/domain-list-community), [ITDog lists](https://github.com/itdoginfo/allow-domains). Their licenses and update policies remain independent.
 
-**Просмотреть лог boot-скрипта**
-```sh
-cat /tmp/xray_syshook.log
-```
-
-**Просмотреть лог ошибок PHP**
-```sh
-tail -30 /var/lib/php/tmp/PHP_errors.log
-```
-
-Конфиги генерируются при нажатии Apply:
-```
-/usr/local/etc/xray-core/config.json
-/usr/local/tun2socks/config.yaml
-```
-
----
-
-## Структура файлов
-
-```
-os-xray/
-├── install.sh
-├── Changelog.md
-└── plugin/
-    ├── +MANIFEST                               ← FreeBSD pkg метаданные
-    ├── etc/
-    │   ├── inc/plugins.inc.d/
-    │   │   └── xray.inc                        ← регистрация сервиса, boot hook
-    │   └── rc.syshook.d/start/
-    │       └── 50-xray                         ← автозапуск после ребута
-    ├── scripts/Xray/
-    │   └── xray-service-control.php            ← управление xray-core и tun2socks
-    ├── service/conf/actions.d/
-    │   └── actions_xray.conf                   ← configd actions
-    └── mvc/app/
-        ├── models/OPNsense/Xray/
-        │   ├── General.xml / General.php       ← модель: enable/disable (v1.0.0)
-        │   ├── Instance.xml / Instance.php     ← модель: параметры подключения (v1.0.1)
-        │   ├── ACL/ACL.xml                     ← права доступа (page-vpn-xray)
-        │   └── Menu/Menu.xml                   ← пункт меню VPN → Xray
-        ├── controllers/OPNsense/Xray/
-        │   ├── IndexController.php
-        │   ├── forms/general.xml
-        │   ├── forms/instance.xml
-        │   └── Api/
-        │       ├── GeneralController.php
-        │       ├── InstanceController.php
-        │       ├── ServiceController.php       ← start/stop/reconfigure/status/log/testconnect
-        │       └── ImportController.php        ← парсинг VLESS-ссылки
-        └── views/OPNsense/Xray/
-            └── general.volt
-```
-
----
-
-## Если бинарники ещё не установлены
-
-Установщик сам сообщит об отсутствии бинарников. Ниже — команды для ручной установки.
-
-**xray-core** — [github.com/XTLS/Xray-core/releases](https://github.com/XTLS/Xray-core/releases)
-```sh
-fetch -o /tmp/xray.zip https://github.com/XTLS/Xray-core/releases/latest/download/Xray-freebsd-64.zip
-cd /tmp && unzip xray.zip xray
-install -m 0755 /tmp/xray /usr/local/bin/xray-core
-```
-
-**tun2socks** — [github.com/xjasonlyu/tun2socks/releases](https://github.com/xjasonlyu/tun2socks/releases)
-```sh
-fetch -o /tmp/tun2socks.zip https://github.com/xjasonlyu/tun2socks/releases/latest/download/tun2socks-freebsd-amd64.zip
-cd /tmp && unzip tun2socks.zip
-mkdir -p /usr/local/tun2socks
-install -m 0755 /tmp/tun2socks-freebsd-amd64 /usr/local/tun2socks/tun2socks
-```
-
-> Имя файла tun2socks после распаковки может отличаться в зависимости от версии — проверь командой `ls /tmp/tun2socks*`.
-
----
-
-## Changelog
-
-Полная история изменений — в файле [Changelog.md](Changelog.md).
-
-| Версия | Что изменилось |
-|--------|---------------|
-| 1.3.0  | Версионирование моделей, `+MANIFEST`, `Changelog.md` |
-| 1.2.0  | Вкладка Log, кнопка Test Connection, интервал статуса 5 с, hints для полей |
-| 1.1.0  | Надёжный install.sh: PHP-парсинг конфигов, `set -u`, check_port, ротация лога |
-| 1.0.1  | Исправлен loglevel, TUN destroy при stop, реальный статус reconfigure, flock |
-| 1.0.0  | ACL, валидация UUID и server_address, санитизация ImportController |
-| 0.9.0  | Первоначальный релиз |
-
----
-
-## Лицензия
-
-BSD 2-Clause License
-
-Copyright (c) 2026 Merkulov Pavel Sergeevich (Меркулов Павел Сергеевич)
-
-Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
-
-1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
-2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
-
----
-
-## Автор
-
-Меркулов Павел Сергеевич  
-Февраль 2026
-
----
-
-## Благодарности
-
-- [XTLS/Xray-core](https://github.com/XTLS/Xray-core) — Xray-core и протокол VLESS+Reality
-- [xjasonlyu/tun2socks](https://github.com/xjasonlyu/tun2socks) — tun2socks
-- [OPNsense](https://opnsense.org) — открытая архитектура плагинов
-- [yukh975](https://github.com/yukh975) - за помощь в тестировании
-- [hohner36](https://github.com/hohner36) - за помощь в тестировании и настройке автоматизации
+Thanks to [hohner36](https://github.com/hohner36) for testing and automation help on the original plugin.

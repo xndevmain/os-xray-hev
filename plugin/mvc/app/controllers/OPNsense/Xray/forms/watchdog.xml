@@ -1,0 +1,8 @@
+<form>
+  <field>
+    <id>general.watchdog_enabled</id>
+    <label>Enable Watchdog</label>
+    <type>checkbox</type>
+    <help>Restart a tunnel if its proxy process or hev-socks5-tunnel exits. Checked every minute. Recovery is written to /var/log/xray-watchdog.log.</help>
+  </field>
+</form>
