@@ -82,6 +82,7 @@ function xray_parse_instance($inst, bool $globalEnabled): array
         'hy2_port'        => (int)(string)($inst->hy2_port    ?? 443) ?: 443,
         'hy2_password'    => (string)($inst->hy2_password     ?? ''),
         'hy2_obfs'        => (string)($inst->hy2_obfs         ?? ''),
+        'hy2_pin'         => (string)($inst->hy2_pin          ?? ''),
         'outbound_config' => (string)($inst->outbound_config  ?? ''),
         'socks5_listen'   => (string)($inst->socks5_listen    ?? '127.0.0.1') ?: '127.0.0.1',
         'socks5_port'     => (int)(string)($inst->socks5_port ?? 10808) ?: 10808,
@@ -497,6 +498,11 @@ function do_start(array $c): bool
                 'password' => $c['hy2_password'],
                 'tls' => ['enabled' => true, 'insecure' => true, 'server_name' => 'www.microsoft.com'],
             ];
+            // A pinned server key replaces "insecure": the self-signed cert is accepted only with this key.
+            if ($c['hy2_pin'] !== '') {
+                $outbound['tls']['insecure'] = false;
+                $outbound['tls']['certificate_public_key_sha256'] = [$c['hy2_pin']];
+            }
             if ($c['hy2_obfs'] !== '') $outbound['obfs'] = ['type' => 'salamander', 'password' => $c['hy2_obfs']];
             $sb = [
                 'log' => ['level' => 'warn'],
