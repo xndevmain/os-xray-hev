@@ -111,7 +111,7 @@ class IpListParserTests(unittest.TestCase):
         self.assertIn('xray_routing_apply_signature', update)
         self.assertIn('xray_write_apply_signature', update)
         # Missing instances node must not trip a count() TypeError.
-        self.assertIn('instances->instance ?? null', service)
+        self.assertIn('instances->instance ?? []', service)
     def test_second_review_fixes_are_wired(self):
         lists = (ROOT / 'plugin/scripts/Xray/xray-ip-lists.php').read_text(encoding='utf-8')
         update = (ROOT / 'plugin/scripts/Xray/update-ip-lists.php').read_text(encoding='utf-8')

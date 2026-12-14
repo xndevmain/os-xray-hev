@@ -46,6 +46,7 @@
             <hy2_port type="PortField"><Required>N</Required><Default>443</Default></hy2_port>
             <hy2_password type="TextField"><Required>N</Required><Default></Default></hy2_password>
             <hy2_obfs type="TextField"><Required>N</Required><Default></Default></hy2_obfs>
+            <hy2_pin type="TextField"><Required>N</Required><Default></Default><Mask>/^[A-Za-z0-9+\/]{43}=$/</Mask><ValidationMessage>Expected a base64 SHA-256 of the server public key.</ValidationMessage></hy2_pin>
             <outbound_config type="TextField">
                 <Required>N</Required>
                 <Default></Default>

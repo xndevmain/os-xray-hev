@@ -24,6 +24,7 @@ namespace {
     use OPNsense\Xray\EndpointCatalog as E;
     use OPNsense\Xray\HttpsDownload as H;
     function xray_get_config(){return ['enabled'=>$GLOBALS['simulateRunning']??false,'inst_uuid'=>'test'];}
+    function xray_get_all_instances(){$c=xray_get_config();return [$c['inst_uuid']=>$c];}
     function xray_preflight($instances){return true;}
     function xray_conf_path($id){return __DIR__.'/output/refresh-runtime.json';}
     function xray_build_config($c){return ['fixture'=>true];}
